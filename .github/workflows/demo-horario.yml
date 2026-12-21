@@ -1,0 +1,65 @@
+name: demo-horario
+# Enciende el cluster de la demo en AKS en horario de evaluacion (lunes a viernes, 8:00-18:00 hora de Colombia, UTC-5 sin horario de verano)
+# y lo apaga fuera de ese horario para no pagar computo. Ver docs/despliegue-azure-demo.md.
+# Requiere el secreto AZURE_CREDENTIALS_DEMO y la variable DEMO_HORARIO=true; sin ellos (p. ej. en un fork) no hace nada.
+on:
+  schedule:
+    - cron: "45 12 * * 1-5"   # 7:45 a. m. Colombia -> encender (listo a las 8:00)
+    - cron: "15 23 * * 1-5"   # 6:15 p. m. Colombia -> apagar
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: "start o stop"
+        type: choice
+        options: [start, stop]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-horario
+  cancel-in-progress: false
+
+env:
+  RG: ${{ vars.DEMO_RG || 'vidacruz-demo-rg' }}
+  AKS: ${{ vars.DEMO_AKS || 'vidacruz204a-aks' }}
+
+jobs:
+  cluster:
+    if: ${{ vars.DEMO_HORARIO == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Decidir accion
+        id: a
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then A="${{ inputs.accion }}"
+          elif [ "${{ github.event.schedule }}" = "45 12 * * 1-5" ]; then A=start
+          else A=stop; fi
+          echo "accion=$A" >> "$GITHUB_OUTPUT"
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS_DEMO }}
+      - name: Estado actual
+        id: e
+        run: |
+          P=$(az aks show -g "$RG" -n "$AKS" --query powerState.code -o tsv)
+          echo "estado=$P" >> "$GITHUB_OUTPUT"; echo "powerState=$P accion=${{ steps.a.outputs.accion }}"
+      - name: Apagar
+        if: steps.a.outputs.accion == 'stop' && steps.e.outputs.estado == 'Running'
+        run: az aks stop -g "$RG" -n "$AKS"
+      - name: Encender
+        if: steps.a.outputs.accion == 'start' && steps.e.outputs.estado == 'Stopped'
+        run: az aks start -g "$RG" -n "$AKS"
+      - name: Esperar el sistema y reiniciar los servicios cuando los datos esten listos
+        if: steps.a.outputs.accion == 'start'
+        run: |
+          az aks get-credentials -g "$RG" -n "$AKS" --overwrite-existing >/dev/null
+          NS=urgencias
+          # Los datos de la demo no persisten: PostgreSQL arranca vacio y triage (Flyway) debe arrancar despues
+          for d in postgres redis kafka; do kubectl -n $NS rollout status deploy/$d --timeout=600s; done
+          kubectl -n $NS rollout restart deploy/triage-service deploy/assistant-service deploy/alert-service
+          for d in triage-service assistant-service alert-service; do kubectl -n $NS rollout status deploy/$d --timeout=600s; done
+          IP=$(kubectl -n $NS get ingress urgencias -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+          echo "URL de la demo: http://$IP" | tee -a "$GITHUB_STEP_SUMMARY"
