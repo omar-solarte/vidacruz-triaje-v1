@@ -1,0 +1,44 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+# Reemplazar <ACR> y la etiqueta (la fija el pipeline con el SHA del commit)
+images:
+  - {name: vidacruz/triage-service, newName: "<ACR>.azurecr.io/vidacruz/triage-service", newTag: "1.0.0"}
+  - {name: vidacruz/assistant-service, newName: "<ACR>.azurecr.io/vidacruz/assistant-service", newTag: "1.0.0"}
+  - {name: vidacruz/alert-service, newName: "<ACR>.azurecr.io/vidacruz/alert-service", newTag: "1.0.0"}
+patches:
+  - target: {kind: ConfigMap, name: urgencias-config}
+    patch: |-
+      - op: replace
+        path: /data/KAFKA_BOOTSTRAP_SERVERS
+        value: "<NAMESPACE>.servicebus.windows.net:9093"       # Event Hubs (endpoint Kafka)
+      - op: replace
+        path: /data/KAFKA_SECURITY_PROTOCOL
+        value: SASL_SSL
+      - op: replace
+        path: /data/TRIAGE_R2DBC_URL
+        value: "r2dbc:postgresql://<PG>.postgres.database.azure.com:5432/triage?sslMode=require"
+      - op: replace
+        path: /data/TRIAGE_JDBC_URL
+        value: "jdbc:postgresql://<PG>.postgres.database.azure.com:5432/triage?sslmode=require"
+      - op: replace
+        path: /data/TRIAGE_DB_USER
+        value: triage
+      - op: replace
+        path: /data/REDIS_HOST
+        value: "<REDIS>.redis.cache.windows.net"
+      - op: replace
+        path: /data/REDIS_PORT
+        value: "6380"
+      - op: replace
+        path: /data/REDIS_SSL
+        value: "true"
+  - target: {kind: Ingress, name: urgencias}
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: "<HOST>"
+      - op: replace
+        path: /spec/rules/0/host
+        value: "<HOST>"
