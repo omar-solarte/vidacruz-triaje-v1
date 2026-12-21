@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vidacruz.example/contracts/evento-triaje.schema.json",
+  "title": "EventoTriaje v1",
+  "type": "object",
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "pacienteId", "version", "payload"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "enum": ["paciente_registrado", "paciente_en_consulta", "paciente_escalado", "paciente_alta"] },
+    "schemaVersion": { "const": 1 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "correlationId": { "type": ["string", "null"] },
+    "pacienteId": { "type": "string", "format": "uuid" },
+    "version": { "type": "integer", "minimum": 1 },
+    "payload": {
+      "type": "object",
+      "required": ["nivel", "nivelNumero", "estadoNuevo", "slaMinutos"],
+      "properties": {
+        "nivel": { "enum": ["CRITICO", "URGENTE", "URGENTE_2", "NO_URGENTE", "NO_URGENTE_2"] },
+        "nivelNumero": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "estadoAnterior": { "enum": ["REGISTRADO", "EN_CONSULTA", "ALTA", null] },
+        "estadoNuevo": { "enum": ["REGISTRADO", "EN_CONSULTA", "ALTA"] },
+        "slaMinutos": { "type": "integer", "minimum": 1 },
+        "minutosEnEspera": { "type": ["number", "null"], "minimum": 0 }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
