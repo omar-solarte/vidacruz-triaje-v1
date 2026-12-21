@@ -1,0 +1,21 @@
+# La base deniega todo el ingreso del namespace. En el demo los datos viven en el mismo namespace:
+# solo los tres servicios pueden llegar a PostgreSQL, Redis y Kafka (y solo a su puerto).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-servicios-a-datos
+  namespace: urgencias
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [postgres, redis, kafka]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [triage-service, assistant-service, alert-service]}
+      ports:
+        - {port: 5432}
+        - {port: 6379}
+        - {port: 9092}

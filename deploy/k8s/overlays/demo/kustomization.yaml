@@ -1,0 +1,62 @@
+# Overlay "demo": TODO el sistema en un AKS de 1 nodo (PostgreSQL, Redis y Kafka dentro del clúster, sin HA ni persistencia).
+# Pensado para que cualquiera lo despliegue y verifique con `deploy/azure/deploy-demo.sh`. Las imágenes las fija el script.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - deps.yaml
+  - networkpolicy-demo.yaml
+patches:
+  # 1 réplica por servicio y sin HPA/PDB (un PDB con minAvailable=1 y una sola réplica bloquearía el drenaje del nodo)
+  - target: {kind: Deployment, name: triage-service}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 50m}
+  - target: {kind: Deployment, name: assistant-service}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 50m}
+  - target: {kind: Deployment, name: alert-service}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 50m}
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: triage-service, namespace: urgencias}
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: assistant-service, namespace: urgencias}
+  - patch: |-
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata: {name: triage-service, namespace: urgencias}
+  - patch: |-
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata: {name: assistant-service, namespace: urgencias}
+  - patch: |-
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata: {name: alert-service, namespace: urgencias}
+  # SLA de nivel 5 acortado a 20 s SOLO en el demo, para que un evaluador vea el escalamiento sin esperar 2 horas (real: PT120M)
+  - target: {kind: ConfigMap, name: urgencias-config}
+    patch: |-
+      - {op: add, path: /data/SLA_NO_URGENTE_2, value: PT20S}
+  # Ingress: controlador gestionado por AKS (add-on app routing), por IP y HTTP (sin dominio ni cert-manager)
+  - target: {kind: Ingress, name: urgencias}
+    patch: |-
+      - {op: replace, path: /spec/ingressClassName, value: webapprouting.kubernetes.azure.com}
+      - {op: remove, path: /spec/tls}
+      - {op: remove, path: /spec/rules/0/host}
+      - {op: remove, path: /metadata/annotations/cert-manager.io~1cluster-issuer}
+  # El controlador del add-on vive en app-routing-system (la base asume ingress-nginx)
+  - target: {kind: NetworkPolicy, name: allow-ingress-controller}
+    patch: |-
+      - {op: replace, path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: app-routing-system}
