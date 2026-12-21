@@ -1,0 +1,298 @@
+openapi: 3.0.3
+info:
+  title: VidaCruz Urgencias API
+  version: 1.0.0
+  description: |
+    Triaje digital con asistente clínico. Tres microservicios detrás de un mismo ingress (una sola URL base):
+    `/triage` (registro, clasificación, SLA, auditoría, reporte), `/asistente` (RAG y vista de urgencias) y `/alertas` (escalamientos).
+
+    **Autenticación:** todas las rutas exigen la cabecera `X-API-Key`; sin ella responden 401. Los errores son `application/problem+json` (RFC 7807).
+    **Escalamiento:** un paciente que supera su SLA sin pasar a consulta se escala solo, una vez, y genera una alerta.
+servers:
+  - url: http://vidacruz-triaje.eastus2.cloudapp.azure.com
+    description: Demo en Azure (lunes a viernes 7:45 a. m. - 6:15 p. m., hora de Colombia)
+  - url: http://localhost:8081
+    description: Local, triage-service (docker compose)
+security:
+  - ApiKey: []
+tags:
+  - name: Triage
+  - name: Asistente
+  - name: Alertas
+paths:
+  /triage/pacientes:
+    post:
+      tags: [Triage]
+      summary: Registrar un paciente y clasificarlo
+      description: Clasifica por reglas clínicas (1 CRITICO, 2 URGENTE, 3 URGENTE_2, 4 NO_URGENTE, 5 NO_URGENTE_2) y asigna el SLA del nivel. Publica el evento `paciente_registrado` por Kafka (outbox).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrarPaciente' }
+            example:
+              nombreCompleto: Paciente Ejemplo E1
+              edad: 60
+              frecuenciaCardiaca: 130
+              presionSistolica: 180
+              presionDiastolica: 110
+              spo2: 97
+              temperatura: 36.8
+              dolor: 8
+              gcs: 15
+              quejaPrincipal: Dolor torácico
+      responses:
+        '201':
+          description: Paciente registrado
+          headers:
+            Location: { schema: { type: string }, description: 'Ruta del paciente creado' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registro' }
+              example: { id: 75244a16-f66a-435a-aeec-6a4f88735024, nivel: CRITICO, nivelNumero: 1, slaMinutos: 5, estado: REGISTRADO, fechaRegistro: '2026-12-21T18:17:59.474Z' }
+        '400': { $ref: '#/components/responses/Problema' }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+        '503': { $ref: '#/components/responses/NoDisponible' }
+  /triage/pacientes/{id}:
+    get:
+      tags: [Triage]
+      summary: Consultar un paciente
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Paciente con tiempo en el estado actual
+          content: { application/json: { schema: { $ref: '#/components/schemas/Paciente' } } }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+        '404': { $ref: '#/components/responses/Problema' }
+  /triage/pacientes/{id}/estado:
+    patch:
+      tags: [Triage]
+      summary: Cambiar el estado clínico
+      description: Transiciones válidas REGISTRADO → EN_CONSULTA → ALTA. Una transición inválida responde 409.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [estado]
+              properties: { estado: { type: string, enum: [REGISTRADO, EN_CONSULTA, ALTA] } }
+            example: { estado: EN_CONSULTA }
+      responses:
+        '200':
+          description: Paciente actualizado
+          content: { application/json: { schema: { $ref: '#/components/schemas/Paciente' } } }
+        '400': { $ref: '#/components/responses/Problema' }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+        '404': { $ref: '#/components/responses/Problema' }
+        '409': { $ref: '#/components/responses/Problema' }
+  /triage/pacientes/{id}/auditoria:
+    get:
+      tags: [Triage]
+      summary: Auditoría inmutable del paciente, en orden cronológico
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Eventos de la auditoría
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Auditoria' } }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+  /triage/reportes/operacion:
+    get:
+      tags: [Triage]
+      summary: Reporte de operación por hora (SQL avanzado)
+      description: Pacientes por hora y nivel, con espera promedio y percentil 95 hasta la primera consulta. Rango máximo de 31 días (si no, 400).
+      parameters:
+        - { name: desde, in: query, required: true, schema: { type: string, format: date-time }, example: '2026-12-21T00:00:00Z' }
+        - { name: hasta, in: query, required: true, schema: { type: string, format: date-time }, example: '2026-12-22T00:00:00Z' }
+      responses:
+        '200':
+          description: Reporte
+          content: { application/json: { schema: { $ref: '#/components/schemas/Reporte' } } }
+        '400': { $ref: '#/components/responses/Problema' }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+  /asistente/estado-urgencias:
+    get:
+      tags: [Asistente]
+      summary: Vista de urgencias en tiempo real
+      description: Pacientes activos por nivel, mantenida desde los eventos de Kafka y guardada en Redis. Responde 503 si Redis no está disponible.
+      responses:
+        '200':
+          description: Estado actual
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EstadoUrgencias' }
+              example: { totalActivos: 7, porNivel: { CRITICO: 6, URGENTE: 0, URGENTE_2: 0, NO_URGENTE: 0, NO_URGENTE_2: 1 }, actualizadoEn: '2026-12-21T18:17:59Z' }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+        '503': { $ref: '#/components/responses/NoDisponible' }
+  /asistente/consulta:
+    post:
+      tags: [Asistente]
+      summary: Preguntar a los protocolos clínicos (RAG)
+      description: Responde solo con lo que dicen los protocolos y cita la fuente. Si ninguno cubre la pregunta devuelve un mensaje fijo y `fuentes` vacío (no inventa). Responde 503 con `Retry-After` si el LLM no está disponible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pregunta]
+              properties: { pregunta: { type: string, minLength: 3, maxLength: 500 } }
+            example: { pregunta: '¿Cuáles son las medidas iniciales ante una crisis hipertensiva?' }
+      responses:
+        '200':
+          description: Respuesta con fuentes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaAsistente' }
+        '400': { $ref: '#/components/responses/Problema' }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+        '503': { $ref: '#/components/responses/NoDisponible' }
+  /alertas/recientes:
+    get:
+      tags: [Alertas]
+      summary: Últimas alertas de escalamiento
+      responses:
+        '200':
+          description: Alertas recientes
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Alerta' } } } }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+  /alertas/stream:
+    get:
+      tags: [Alertas]
+      summary: Flujo en vivo de alertas (Server-Sent Events)
+      description: Evento `escalamiento` por cada paciente escalado y un comentario `keepalive` cada 15 s. Se ve con `curl -N`, no con el visor de Swagger.
+      responses:
+        '200':
+          description: Flujo SSE
+          content: { text/event-stream: { schema: { type: string } } }
+        '401': { $ref: '#/components/responses/NoAutorizado' }
+components:
+  securitySchemes:
+    ApiKey: { type: apiKey, in: header, name: X-API-Key }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    NoAutorizado: { description: Falta la cabecera X-API-Key o es inválida }
+    Problema:
+      description: Error de validación, recurso inexistente o transición inválida (problem+json)
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problema' } } }
+    NoDisponible:
+      description: Dependencia caída o tope de tiempo superado; reintentar tras `Retry-After`
+      headers: { Retry-After: { schema: { type: integer } } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problema' } } }
+  schemas:
+    RegistrarPaciente:
+      type: object
+      required: [nombreCompleto, edad, frecuenciaCardiaca, presionSistolica, presionDiastolica, spo2, temperatura, dolor, gcs, quejaPrincipal]
+      description: La presión diastólica debe ser menor que la sistólica.
+      properties:
+        nombreCompleto: { type: string, minLength: 3, maxLength: 100 }
+        edad: { type: integer, minimum: 0, maximum: 120 }
+        frecuenciaCardiaca: { type: integer, minimum: 20, maximum: 250, description: bpm }
+        presionSistolica: { type: integer, minimum: 60, maximum: 260, description: mmHg }
+        presionDiastolica: { type: integer, minimum: 30, maximum: 160, description: mmHg }
+        spo2: { type: integer, minimum: 70, maximum: 100, description: '%' }
+        temperatura: { type: number, minimum: 34.0, maximum: 42.0, description: '°C' }
+        dolor: { type: integer, minimum: 0, maximum: 10 }
+        gcs: { type: integer, minimum: 3, maximum: 15, description: Escala de Glasgow }
+        quejaPrincipal: { type: string, maxLength: 300 }
+    Registro:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nivel: { type: string, enum: [CRITICO, URGENTE, URGENTE_2, NO_URGENTE, NO_URGENTE_2] }
+        nivelNumero: { type: integer, minimum: 1, maximum: 5 }
+        slaMinutos: { type: integer }
+        estado: { type: string, enum: [REGISTRADO, EN_CONSULTA, ALTA] }
+        fechaRegistro: { type: string, format: date-time }
+    Paciente:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        edad: { type: integer }
+        signosVitales:
+          type: object
+          properties:
+            frecuenciaCardiaca: { type: integer }
+            presionSistolica: { type: integer }
+            presionDiastolica: { type: integer }
+            spo2: { type: integer }
+            temperatura: { type: number }
+            dolor: { type: integer }
+            gcs: { type: integer }
+        quejaPrincipal: { type: string }
+        nivel: { type: string }
+        nivelNumero: { type: integer }
+        slaMinutos: { type: integer }
+        estado: { type: string }
+        escalado: { type: boolean }
+        fechaRegistro: { type: string, format: date-time }
+        slaVenceEn: { type: string, format: date-time }
+        fechaPrimeraConsulta: { type: string, format: date-time, nullable: true }
+        fechaEscalamiento: { type: string, format: date-time, nullable: true }
+        fechaAlta: { type: string, format: date-time, nullable: true }
+        fechaEstadoActual: { type: string, format: date-time }
+        tiempoEnEstadoActualSegundos: { type: integer }
+    Auditoria:
+      type: object
+      properties:
+        pacienteId: { type: string, format: uuid }
+        tipoEvento: { type: string, description: 'REGISTRO, CAMBIO_ESTADO o ESCALAMIENTO' }
+        estadoAnterior: { type: string, nullable: true }
+        estadoNuevo: { type: string }
+        timestamp: { type: string, format: date-time }
+    Reporte:
+      type: object
+      properties:
+        desde: { type: string, format: date-time }
+        hasta: { type: string, format: date-time }
+        horas:
+          type: array
+          items:
+            type: object
+            properties:
+              hora: { type: string, format: date-time }
+              totalRegistrados: { type: integer }
+              porNivel: { type: object, additionalProperties: { type: integer } }
+              esperaPromedioMin: { type: number, nullable: true }
+              esperaP95Min: { type: number, nullable: true }
+    EstadoUrgencias:
+      type: object
+      properties:
+        totalActivos: { type: integer }
+        porNivel: { type: object, additionalProperties: { type: integer } }
+        actualizadoEn: { type: string, format: date-time }
+    RespuestaAsistente:
+      type: object
+      properties:
+        respuesta: { type: string }
+        fuentes:
+          type: array
+          items:
+            type: object
+            properties:
+              protocolo: { type: string, example: PROTO-001 }
+              seccion: { type: string }
+    Alerta:
+      type: object
+      properties:
+        alertaId: { type: string, format: uuid }
+        pacienteId: { type: string, format: uuid }
+        nivel: { type: string }
+        nivelNumero: { type: integer }
+        slaMinutos: { type: integer }
+        minutosEnEspera: { type: number, nullable: true }
+        mensaje: { type: string }
+        ocurridoEn: { type: string, format: date-time }
+        correlationId: { type: string }
+    Problema:
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
