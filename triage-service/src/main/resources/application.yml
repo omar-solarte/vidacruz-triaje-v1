@@ -1,0 +1,94 @@
+spring:
+  application:
+    name: triage-service
+  r2dbc:
+    url: ${TRIAGE_R2DBC_URL:r2dbc:postgresql://localhost:5432/triage}
+    username: ${TRIAGE_DB_USER:triage}
+    password: ${TRIAGE_DB_PASSWORD:}
+    pool:
+      initial-size: 5
+      max-size: 20
+      max-acquire-time: 5s
+  flyway:
+    url: ${TRIAGE_JDBC_URL:jdbc:postgresql://localhost:5432/triage}
+    user: ${TRIAGE_DB_USER:triage}
+    password: ${TRIAGE_DB_PASSWORD:}
+  codec:
+    max-in-memory-size: 256KB
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: 8081
+  shutdown: graceful
+  netty:
+    connection-timeout: 5s
+
+triage:
+  # RN-02 (configurable; admite duraciones ISO-8601, p.ej. PT5S para pruebas)
+  sla:
+    CRITICO: ${SLA_CRITICO:PT5M}
+    URGENTE: ${SLA_URGENTE:PT10M}
+    URGENTE_2: ${SLA_URGENTE_2:PT30M}
+    NO_URGENTE: ${SLA_NO_URGENTE:PT60M}
+    NO_URGENTE_2: ${SLA_NO_URGENTE_2:PT120M}
+  sla-monitor:
+    enabled: true
+    interval: ${SLA_MONITOR_INTERVAL:PT15S}
+    batch-size: 100
+  outbox:
+    enabled: true
+    interval: PT0.5S
+    batch-size: 100
+    retention: P7D
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    topic: triaje.eventos
+    security-protocol: ${KAFKA_SECURITY_PROTOCOL:}
+    sasl-mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
+    sasl-jaas-config: ${KAFKA_SASL_JAAS_CONFIG:}
+  security:
+    api-keys: ${TRIAGE_API_KEYS:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        # Readiness SOLO depende de la BD: Kafka caido no debe sacar a triage de balanceo (outbox)
+        readiness:
+          include: readinessState,baseDeDatos
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      # Export OTLP (bonus). Desactivado por defecto; activar con TRACING_EXPORT_ENABLED=true
+      export:
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  health:
+    r2dbc:
+      enabled: false   # sustituido por baseDeDatos, que tiene plazo (el estandar se cuelga si la base se congela)
+    kafka:
+      enabled: false
+
+logging:
+  structured:
+    format:
+      console: ecs
+  level:
+    root: INFO
+    co.vidacruz: INFO
