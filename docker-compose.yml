@@ -1,0 +1,129 @@
+# Todo el sistema con UN comando:  docker compose up --build
+# Los valores por defecto ${VAR:-...} son SOLO para desarrollo local; en Azure se inyectan desde Key Vault.
+name: vidacruz-urgencias
+
+x-api-key: &api-key ${API_KEY:-local-dev-only-key}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: triage
+      POSTGRES_USER: triage
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only-db}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triage -d triage"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports: ["29092:29092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  kafka-init:
+    image: apache/kafka:3.8.0
+    depends_on:
+      kafka: {condition: service_healthy}
+    command: >
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists
+      --topic triaje.eventos --partitions 6 --replication-factor 1 --config retention.ms=604800000
+    restart: "no"
+
+  triage-service:
+    build: {context: ., args: {MODULE: triage-service}}
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      SERVER_PORT: 8080
+      TRIAGE_R2DBC_URL: r2dbc:postgresql://postgres:5432/triage
+      TRIAGE_JDBC_URL: jdbc:postgresql://postgres:5432/triage
+      TRIAGE_DB_USER: triage
+      TRIAGE_DB_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only-db}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      TRIAGE_API_KEYS: *api-key
+      SLA_MONITOR_INTERVAL: PT5S
+      # Demo de escalamiento rapido:  DEMO_SLA_NO_URGENTE_2=PT20S docker compose up --build  (por defecto 120 min)
+      # (no usar el prefijo TRIAGE_SLA_*: Spring lo enlazaria como clave del mapa triage.sla)
+      SLA_NO_URGENTE_2: ${DEMO_SLA_NO_URGENTE_2:-PT120M}
+      SLA_CRITICO: ${DEMO_SLA_CRITICO:-PT5M}
+    ports: ["8081:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  assistant-service:
+    build: {context: ., args: {MODULE: assistant-service}}
+    depends_on:
+      redis: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      SERVER_PORT: 8080
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ASISTENTE_API_KEYS: *api-key
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-sin-configurar}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-gpt-4o-mini}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-text-embedding-3-small}
+    ports: ["8082:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  alert-service:
+    build: {context: ., args: {MODULE: alert-service}}
+    depends_on:
+      redis: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      SERVER_PORT: 8080
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ALERTAS_API_KEYS: *api-key
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    ports: ["8083:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  pgdata:
+  redisdata:
