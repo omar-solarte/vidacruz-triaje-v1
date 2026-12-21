@@ -1,0 +1,83 @@
+spring:
+  application:
+    name: assistant-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL:false}
+      timeout: 2s
+  codec:
+    max-in-memory-size: 256KB
+  ai:
+    openai:
+      # Cualquier proveedor OpenAI-compatible: OpenAI, Azure OpenAI (.../openai/v1), Ollama (http://host:11434)
+      base-url: ${LLM_BASE_URL:https://api.openai.com}
+      # Marcador NO secreto para que el pod arranque sin clave (el LLM respondera 401 => modo degradado 503)
+      api-key: ${OPENAI_API_KEY:sin-configurar}
+      chat:
+        options:
+          model: ${LLM_CHAT_MODEL:gpt-4o-mini}
+          temperature: 0.0
+      embedding:
+        options:
+          model: ${LLM_EMBEDDING_MODEL:text-embedding-3-small}
+
+server:
+  port: 8082
+  shutdown: graceful
+
+asistente:
+  rag:
+    min-similarity: ${RAG_MIN_SIMILARITY:0.40}
+    top-k: 4
+    protocolos-location: classpath:protocolos/*.md
+  llm:
+    timeout: PT15S
+    window-size: 10
+    failure-rate-threshold: 50
+    open-duration: PT30S
+    half-open-calls: 3
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    topic: triaje.eventos
+    group-id: asistente-vista-urgencias
+    consumer-enabled: true
+    security-protocol: ${KAFKA_SECURITY_PROTOCOL:}
+    sasl-mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
+    sasl-jaas-config: ${KAFKA_SASL_JAAS_CONFIG:}
+  security:
+    api-keys: ${ASISTENTE_API_KEYS:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        # Readiness incluye Redis (vista) pero NO el LLM: una caida del proveedor no debe sacar el pod de balanceo
+        readiness:
+          include: readinessState,redis
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      export:
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs
