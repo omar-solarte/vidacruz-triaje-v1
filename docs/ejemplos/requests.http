@@ -1,0 +1,72 @@
+### Variables: HOST (8081 triage, 8082 asistente, 8083 alertas) y API key
+@triage = http://localhost:8081
+@asistente = http://localhost:8082
+@alertas = http://localhost:8083
+@key = local-dev-only-key
+
+### RF-01 · Registrar E1 (CRITICO)
+POST {{triage}}/triage/pacientes
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"nombreCompleto":"Paciente E1","edad":60,"frecuenciaCardiaca":130,"presionSistolica":180,"presionDiastolica":110,"spo2":97,"temperatura":36.8,"dolor":8,"gcs":15,"quejaPrincipal":"Dolor torácico"}
+
+### RF-01 · E5 (NO_URGENTE_2, queja administrativa)
+POST {{triage}}/triage/pacientes
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"nombreCompleto":"Paciente E5","edad":30,"frecuenciaCardiaca":70,"presionSistolica":115,"presionDiastolica":75,"spo2":99,"temperatura":36.4,"dolor":0,"gcs":15,"quejaPrincipal":"Renovación de recetario"}
+
+### RF-01 · Validacion (400 indicando el campo)
+POST {{triage}}/triage/pacientes
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"nombreCompleto":"Ana Perez","edad":30,"frecuenciaCardiaca":70,"presionSistolica":115,"presionDiastolica":75,"spo2":105,"temperatura":36.4,"dolor":0,"gcs":15,"quejaPrincipal":"x"}
+
+### RF-02 · Cambiar estado (reemplace el id)
+PATCH {{triage}}/triage/pacientes/00000000-0000-0000-0000-000000000000/estado
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"estado":"EN_CONSULTA"}
+
+### RF-02 · Detalle y auditoria
+GET {{triage}}/triage/pacientes/00000000-0000-0000-0000-000000000000
+X-API-Key: {{key}}
+
+###
+GET {{triage}}/triage/pacientes/00000000-0000-0000-0000-000000000000/auditoria
+X-API-Key: {{key}}
+
+### RF-05 · Reporte por hora
+GET {{triage}}/triage/reportes/operacion?desde=2026-10-29T00:00:00Z&hasta=2026-10-30T00:00:00Z
+X-API-Key: {{key}}
+
+### RF-04A · Consulta RAG
+POST {{asistente}}/asistente/consulta
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"pregunta":"¿Cuáles son las medidas iniciales ante una crisis hipertensiva?"}
+
+### RF-04A · Sin protocolo
+POST {{asistente}}/asistente/consulta
+X-API-Key: {{key}}
+Content-Type: application/json
+
+{"pregunta":"¿Cuál es el tratamiento de primera línea para la diabetes tipo 2?"}
+
+### RF-04B · Estado de urgencias
+GET {{asistente}}/asistente/estado-urgencias
+X-API-Key: {{key}}
+
+### RF-06 · Alertas
+GET {{alertas}}/alertas/recientes
+X-API-Key: {{key}}
+
+###
+GET {{alertas}}/alertas/stream
+X-API-Key: {{key}}
+Accept: text/event-stream
