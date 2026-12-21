@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: urgencias
+  namespace: urgencias
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"          # SSE de /alertas/stream
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 256k
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [urgencias.example.com]      # <- reemplazar en el overlay azure
+      secretName: urgencias-tls
+  rules:
+    - host: urgencias.example.com
+      http:
+        paths:
+          - {path: /triage, pathType: Prefix, backend: {service: {name: triage-service, port: {name: http}}}}
+          - {path: /asistente, pathType: Prefix, backend: {service: {name: assistant-service, port: {name: http}}}}
+          - {path: /alertas, pathType: Prefix, backend: {service: {name: alert-service, port: {name: http}}}}

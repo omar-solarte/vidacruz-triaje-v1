@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: urgencias
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - triage.yaml
+  - assistant.yaml
+  - alert.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+# El Secret "urgencias-secrets" se crea fuera (Key Vault CSI / kubectl). Ver secrets.example.yaml
