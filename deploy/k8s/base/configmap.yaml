@@ -1,0 +1,21 @@
+# Configuracion NO secreta. El overlay "azure" la parchea con los endpoints de los servicios gestionados.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: urgencias-config
+  namespace: urgencias
+data:
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  KAFKA_SECURITY_PROTOCOL: ""            # SASL_SSL en Event Hubs
+  KAFKA_SASL_MECHANISM: PLAIN
+  TRIAGE_R2DBC_URL: r2dbc:postgresql://postgres:5432/triage
+  TRIAGE_JDBC_URL: jdbc:postgresql://postgres:5432/triage
+  TRIAGE_DB_USER: triage
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_SSL: "false"
+  LLM_BASE_URL: https://api.openai.com
+  LLM_CHAT_MODEL: gpt-4o-mini
+  LLM_EMBEDDING_MODEL: text-embedding-3-small
+  SLA_MONITOR_INTERVAL: PT15S
+  TRACING_EXPORT_ENABLED: "false"
