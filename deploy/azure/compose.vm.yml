@@ -1,0 +1,19 @@
+# Se aplica ENCIMA de docker-compose.yml en la VM de Azure:
+#   docker compose -f docker-compose.yml -f deploy/azure/compose.vm.yml --env-file .env up --build -d
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMINIO: ${DOMINIO:?defina DOMINIO}
+    volumes:
+      - ./deploy/azure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      triage-service: {condition: service_healthy}
+      assistant-service: {condition: service_healthy}
+      alert-service: {condition: service_healthy}
+
+volumes:
+  caddydata:
