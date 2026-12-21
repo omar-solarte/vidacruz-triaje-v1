@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-service
+  namespace: urgencias
+  labels: {app: alert-service, app.kubernetes.io/part-of: vidacruz-urgencias}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {app: alert-service}
+  template:
+    metadata:
+      labels: {app: alert-service}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alert-service
+          image: vidacruz/alert-service:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          envFrom: [{configMapRef: {name: urgencias-config}}]
+          env:
+            - {name: SERVER_PORT, value: "8080"}
+            - {name: ALERTAS_API_KEYS, valueFrom: {secretKeyRef: {name: urgencias-secrets, key: API_KEY}}}
+            - {name: ALERT_WEBHOOK_URL, valueFrom: {secretKeyRef: {name: urgencias-secrets, key: ALERT_WEBHOOK_URL}}}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: urgencias-secrets, key: REDIS_PASSWORD}}}
+            - {name: KAFKA_SASL_JAAS_CONFIG, valueFrom: {secretKeyRef: {name: urgencias-secrets, key: KAFKA_SASL_JAAS_CONFIG}}}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          lifecycle:
+            preStop: {exec: {command: ["sleep", "10"]}}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-service
+  namespace: urgencias
+spec:
+  selector: {app: alert-service}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alert-service
+  namespace: urgencias
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: alert-service}}
