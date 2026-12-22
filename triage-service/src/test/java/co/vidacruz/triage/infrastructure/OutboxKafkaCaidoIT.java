@@ -67,12 +67,20 @@ class OutboxKafkaCaidoIT extends AbstractIT {
             assertThat(pendientes(a)).isZero();
             assertThat(pendientes(b)).isZero();
         });
-        List<JsonNode> deA = eventosKafka(a, 1, Duration.ofSeconds(20));
-        assertThat(deA).as("a: un evento, sin perdidas ni duplicados").hasSize(1);
+        // La entrega es at-least-once (ADR-003): un envio en vuelo al congelar el broker puede llegar dos veces con el mismo
+        // eventId. Se comprueba que no se pierde nada y que, deduplicando como hacen los consumidores, el orden es correcto.
+        List<JsonNode> deA = sinDuplicados(eventosKafka(a, 1, Duration.ofSeconds(20)));
+        assertThat(deA).as("a: un evento, sin perdidas").hasSize(1);
         assertThat(deA.get(0).path("eventType").asText()).isEqualTo("paciente_registrado");
 
-        List<JsonNode> deB = eventosKafka(b, 2, Duration.ofSeconds(20));
-        assertThat(deB).as("b: dos eventos, en orden, sin duplicados").extracting(e -> e.path("eventType").asText())
+        List<JsonNode> deB = sinDuplicados(eventosKafka(b, 2, Duration.ofSeconds(20)));
+        assertThat(deB).as("b: dos eventos, en orden").extracting(e -> e.path("eventType").asText())
                 .containsExactly("paciente_registrado", "paciente_escalado");
+    }
+
+    private static List<JsonNode> sinDuplicados(List<JsonNode> eventos) {
+        java.util.Map<String, JsonNode> porId = new java.util.LinkedHashMap<>();
+        eventos.forEach(e -> porId.putIfAbsent(e.path("eventId").asText(), e));
+        return List.copyOf(porId.values());
     }
 }
