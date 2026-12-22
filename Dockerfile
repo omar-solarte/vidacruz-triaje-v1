@@ -8,9 +8,9 @@ COPY triage-service/pom.xml triage-service/pom.xml
 COPY assistant-service/pom.xml assistant-service/pom.xml
 COPY alert-service/pom.xml alert-service/pom.xml
 ARG MODULE
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -q -B -pl ${MODULE} -am dependency:go-offline
+RUN --mount=type=cache,target=/root/.m2,sharing=locked ./mvnw -q -B -pl ${MODULE} -am dependency:go-offline
 COPY . .
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -q -B -pl ${MODULE} -DskipTests -DskipITs package \
+RUN --mount=type=cache,target=/root/.m2,sharing=locked ./mvnw -q -B -pl ${MODULE} -DskipTests -DskipITs package \
  && cp ${MODULE}/target/${MODULE}-*.jar /app.jar
 
 FROM eclipse-temurin:21-jre-alpine
