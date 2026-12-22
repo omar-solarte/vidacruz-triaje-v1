@@ -35,7 +35,7 @@ Opciones: `--escalamiento` (requiere `DEMO_SLA_NO_URGENTE_2=PT20S` al levantar e
 ## Caída de Kafka automatizada (`OutboxKafkaCaidoIT`)
 Pausa el contenedor de Kafka y verifica, con el productor real: el registro sigue devolviendo 201, el **escalamiento por SLA también funciona sin broker**, los
 eventos quedan retenidos en el outbox (el relay falla y reintenta sin marcarlos publicados), el *readiness* no depende de Kafka y, al reanudarlo, cada evento
-se publica **exactamente una vez y en orden** (`paciente_registrado`, `paciente_escalado`). Antes esto solo se había probado a mano
+se publica **sin pérdidas y en orden** (entrega *at-least-once*: puede repetirse con el mismo `eventId`, que los consumidores deduplican) (`paciente_registrado`, `paciente_escalado`). Antes esto solo se había probado a mano
 ([`pruebas-de-resiliencia.md`](pruebas-de-resiliencia.md)).
 
 ## Caídas de Redis y PostgreSQL automatizadas (`RedisCaidoIT`, `PostgresCaidoIT`)

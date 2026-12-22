@@ -70,7 +70,7 @@ Requiere Java 21 y Docker (las pruebas de integración usan PostgreSQL, Kafka y 
 | Carga en Azure: 300 registros con 40 conexiones simultáneas | 300 × 201, ~81/s, p95 0,7 s |
 | **No bloqueante:** 100 registros mientras 15 consultas lentas al LLM están en curso | 100 × 201, p95 0,27 s: el LLM no frena al triaje |
 | Redis caído | el registro sigue (201); la vista responde 503 en ~2 s y se recupera sola |
-| Kafka caído | el registro sigue (201); los eventos se publican al volver, una vez y en orden |
+| Kafka caído | el registro sigue (201); los eventos se publican al volver, sin pérdidas y en orden (*at-least-once*; los consumidores deduplican) |
 | PostgreSQL congelado (automatizada) | 503 `problem+json` en ≤ 10 s, sin colgarse; se recupera |
 | Calidad del RAG contra el LLM real | ver [`evaluacion-rag.md`](evaluacion-rag.md) |
 
